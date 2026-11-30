@@ -379,7 +379,7 @@ data:
           "id": 10,
           "type": "timeseries",
           "title": "CPU backend terhadap target HPA (%)",
-          "description": "",
+          "description": "CPU dari proses Node.js tiap pod (endpoint /metrics) dibagi request 100m. Docker Desktop tidak memberi label pod pada metrik cAdvisor, jadi metrik proses dipakai.",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -396,9 +396,18 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "100 * sum(rate(container_cpu_usage_seconds_total{namespace=\"keluhkesah\",container=\"backend\"}[1m])) / sum(kube_pod_container_resource_requests{namespace=\"keluhkesah\",container=\"backend\",resource=\"cpu\"})",
-              "legendFormat": "pemakaian CPU rata-rata (% dari request)",
+              "expr": "100 * avg(rate(process_cpu_seconds_total{namespace=\"keluhkesah\",job=\"backend\"}[1m])) / avg(kube_pod_container_resource_requests{namespace=\"keluhkesah\",container=\"backend\",resource=\"cpu\"})",
+              "legendFormat": "CPU rata-rata pod backend (% dari request)",
               "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "kube_horizontalpodautoscaler_status_target_metric{namespace=\"keluhkesah\",horizontalpodautoscaler=\"backend\",metric_name=\"cpu\",metric_target_type=\"utilization\"}",
+              "legendFormat": "CPU yang dibaca HPA",
+              "refId": "B"
             },
             {
               "datasource": {
@@ -407,7 +416,7 @@ data:
               },
               "expr": "vector(50)",
               "legendFormat": "target HPA 50%",
-              "refId": "B"
+              "refId": "C"
             }
           ],
           "fieldConfig": {
@@ -551,7 +560,7 @@ data:
           "id": 14,
           "type": "timeseries",
           "title": "CPU per pod backend (core)",
-          "description": "",
+          "description": "rate(process_cpu_seconds_total) dari endpoint /metrics setiap pod backend",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -568,7 +577,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"keluhkesah\",container=\"backend\"}[1m]))",
+              "expr": "sum by (pod) (rate(process_cpu_seconds_total{namespace=\"keluhkesah\",job=\"backend\"}[1m]))",
               "legendFormat": "{{pod}}",
               "refId": "A"
             }
@@ -597,8 +606,8 @@ data:
         {
           "id": 15,
           "type": "timeseries",
-          "title": "Memori per pod (MiB)",
-          "description": "",
+          "title": "Memori per pod backend",
+          "description": "Memori fisik (RSS) proses Node.js tiap pod backend",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -615,7 +624,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"keluhkesah\",container!=\"\",container!=\"POD\"})",
+              "expr": "sum by (pod) (process_resident_memory_bytes{namespace=\"keluhkesah\",job=\"backend\"})",
               "legendFormat": "{{pod}}",
               "refId": "A"
             }

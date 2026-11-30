@@ -1,6 +1,6 @@
 # Nilai Helm untuk chart prometheus-community/kube-prometheus-stack
 # Dipasang dengan:
-#   helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f k8s/monitoring/helm/values.yaml
+#   helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f k8s/monitoring/helm/values.yaml --timeout 15m
 
 # Komponen control plane Docker Desktop tidak bisa di-scrape dari dalam cluster,
 # jadi dimatikan agar tidak muncul target merah di Prometheus.
@@ -12,6 +12,16 @@ kubeScheduler:
   enabled: false
 kubeProxy:
   enabled: false
+
+# Webhook validasi Prometheus Operator dimatikan: job pembuat sertifikatnya (pre-install hook)
+# sering melewati batas waktu Helm di cluster lokal. Validasi manifest sudah dilakukan job 1b.
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+    patch:
+      enabled: false
+  tls:
+    enabled: false
 
 # node-exporter di Docker Desktop gagal bila memasang root filesystem host
 prometheus-node-exporter:
