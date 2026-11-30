@@ -160,18 +160,32 @@ jobs:
         run: kubectl apply -f k8s/00-namespace.yaml
 
       - name: Buat atau perbarui Secret dari GitHub Secrets
+        # PowerShell, bukan cmd: baris baru atau tanda kutip di nilai secret membuat
+        # perintah cmd terpotong sehingga --dry-run hilang ("already exists").
+        shell: powershell
         env:
           MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
           MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
-        run: >-
-          kubectl create secret generic keluhkesah-secret -n %NAMESPACE%
-          --from-literal=MYSQL_DATABASE=keluhkesah
-          --from-literal=MYSQL_USER=keluh
-          "--from-literal=MYSQL_PASSWORD=%MYSQL_PASSWORD%"
-          "--from-literal=MYSQL_ROOT_PASSWORD=%MYSQL_ROOT_PASSWORD%"
-          "--from-literal=JWT_SECRET=%JWT_SECRET%"
-          --dry-run=client -o yaml | kubectl apply -f -
+        run: |
+          $v = @{}
+          foreach ($k in 'MYSQL_PASSWORD', 'MYSQL_ROOT_PASSWORD', 'JWT_SECRET') {
+            $x = [Environment]::GetEnvironmentVariable($k)
+            if ($null -eq $x) { $x = '' }
+            $x = $x.Trim()   # buang spasi atau Enter yang ikut tertempel di ujung
+            if ($x -notmatch '^[A-Za-z0-9_.-]+$') {
+              Write-Output "::error::GitHub Secret $k kosong atau berisi karakter selain huruf, angka, _ . -"
+              exit 1
+            }
+            $v[$k] = $x
+          }
+          kubectl create secret generic keluhkesah-secret -n $env:NAMESPACE `
+            --from-literal=MYSQL_DATABASE=keluhkesah --from-literal=MYSQL_USER=keluh `
+            "--from-literal=MYSQL_PASSWORD=$($v['MYSQL_PASSWORD'])" `
+            "--from-literal=MYSQL_ROOT_PASSWORD=$($v['MYSQL_ROOT_PASSWORD'])" `
+            "--from-literal=JWT_SECRET=$($v['JWT_SECRET'])" `
+            --dry-run=client -o yaml | kubectl apply -f -
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Buat atau perbarui ConfigMap init.sql
         run: >-
