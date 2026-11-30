@@ -1,4 +1,4 @@
-# Pipeline CI/CD aplikasi Keluh Kesah
+# [ARSIP UTS] Pipeline CI/CD Docker Compose. Tidak lagi dipicu push ke main; UAS memakai k8s-cicd.yml
 #   1. CI       : build image, jalankan 4 container, smoke test   (GitHub runner)
 #   2. Delivery : push image yang lulus uji ke Docker Hub          (GitHub runner)
 #   3. Deploy   : tarik image baru & jalankan di laptop anggota    (self-hosted runner)
@@ -6,9 +6,9 @@ name: CI/CD Keluh Kesah
 
 on:
   push:
-    branches: [main]
+    branches: [uts-archive]
   pull_request:
-    branches: [main]
+    branches: [uts-archive]
   workflow_dispatch:
 
 permissions:

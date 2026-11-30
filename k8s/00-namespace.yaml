@@ -1,0 +1,7 @@
+# Namespace khusus aplikasi Keluh Kesah
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: keluhkesah
+  labels:
+    app.kubernetes.io/part-of: keluhkesah

@@ -1,0 +1,19 @@
+# Memberi tahu Prometheus untuk mengambil metrik dari endpoint /metrics setiap pod backend
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend
+  namespace: keluhkesah
+  labels:
+    app.kubernetes.io/part-of: keluhkesah
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [keluhkesah]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

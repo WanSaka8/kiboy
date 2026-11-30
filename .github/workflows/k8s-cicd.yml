@@ -1,0 +1,235 @@
+# Pipeline CI/CD aplikasi Keluh Kesah ke Kubernetes (UAS)
+#   1a. CI        : build image, jalankan stack, smoke test              (GitHub runner)
+#   1b. Validasi  : cek semua manifest Kubernetes dengan kubeconform      (GitHub runner)
+#   2.  Delivery  : push image yang lulus uji, tag = hash commit          (GitHub runner)
+#   3.  Deploy    : rolling update di cluster Kubernetes laptop anggota   (self-hosted runner)
+#                   + rollback otomatis bila smoke test gagal
+name: CI/CD Kubernetes Keluh Kesah
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME || 'narasandrone' }}
+  IMAGE_REPO: izinkompe
+  NAMESPACE: keluhkesah
+
+jobs:
+  build-test:
+    name: "1a. CI - Build & Test"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Ambil source code
+        uses: actions/checkout@v4
+
+      - name: Siapkan file .env untuk pengujian
+        run: |
+          cp .env.example .env
+          sed -i "s/^DOCKERHUB_USER=.*/DOCKERHUB_USER=${DOCKERHUB_USER}/" .env
+
+      - name: Build image backend dan frontend
+        run: docker compose build
+
+      - name: Jalankan semua container dan tunggu sampai healthy
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Smoke test aplikasi
+        run: bash scripts/smoke-test.sh http://localhost:8080
+
+      - name: Cek endpoint /metrics backend
+        run: |
+          docker compose exec -T backend wget -qO- http://127.0.0.1:3000/metrics | tee metrics.txt | head -20
+          grep -q '^http_requests_total' metrics.txt
+          grep -q '^keluhkesah_notes ' metrics.txt
+
+      - name: Tampilkan log container jika gagal
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Simpan image yang lulus uji
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          docker save \
+            "${DOCKERHUB_USER}/${IMAGE_REPO}:backend" \
+            "${DOCKERHUB_USER}/${IMAGE_REPO}:frontend" \
+            -o images.tar
+
+      - name: Upload image sebagai artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: images
+          path: images.tar
+          retention-days: 1
+
+      - name: Matikan container pengujian
+        if: always()
+        run: docker compose down -v
+
+  validate-k8s:
+    name: "1b. Validasi manifest Kubernetes"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ambil source code
+        uses: actions/checkout@v4
+
+      - name: Pasang kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          ./kubeconform -v
+
+      - name: Validasi manifest terhadap skema Kubernetes
+        run: |
+          ./kubeconform -strict -summary -kubernetes-version 1.30.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            k8s/*.yaml k8s/load-test/*.yaml k8s/monitoring/*.yaml
+
+  push:
+    name: "2. Delivery - Push ke Docker Hub"
+    needs: [build-test, validate-k8s]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - name: Tentukan tag versi dari hash commit
+        id: tag
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Download image dari job CI
+        uses: actions/download-artifact@v4
+        with:
+          name: images
+
+      - name: Muat image
+        run: docker load -i images.tar
+
+      - name: Login ke Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Beri tag versi commit lalu push
+        env:
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          for svc in backend frontend; do
+            docker tag "${DOCKERHUB_USER}/${IMAGE_REPO}:${svc}" "${DOCKERHUB_USER}/${IMAGE_REPO}:${svc}-${SHA}"
+            docker push "${DOCKERHUB_USER}/${IMAGE_REPO}:${svc}"
+            docker push "${DOCKERHUB_USER}/${IMAGE_REPO}:${svc}-${SHA}"
+          done
+
+  deploy:
+    name: "3. Deploy ke Kubernetes (self-hosted)"
+    needs: push
+    runs-on: [self-hosted, keluhkesah]
+    timeout-minutes: 20
+    environment:
+      name: kubernetes
+      url: http://localhost:8080
+    concurrency:
+      group: deploy-kubernetes
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: cmd
+    env:
+      SHA: ${{ needs.push.outputs.sha }}
+    steps:
+      - name: Ambil source code
+        uses: actions/checkout@v4
+
+      - name: Cek koneksi ke cluster Kubernetes
+        run: |
+          kubectl config use-context docker-desktop
+          kubectl get nodes -o wide
+
+      - name: Siapkan namespace
+        run: kubectl apply -f k8s/00-namespace.yaml
+
+      - name: Buat atau perbarui Secret dari GitHub Secrets
+        env:
+          MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: >-
+          kubectl create secret generic keluhkesah-secret -n %NAMESPACE%
+          --from-literal=MYSQL_DATABASE=keluhkesah
+          --from-literal=MYSQL_USER=keluh
+          "--from-literal=MYSQL_PASSWORD=%MYSQL_PASSWORD%"
+          "--from-literal=MYSQL_ROOT_PASSWORD=%MYSQL_ROOT_PASSWORD%"
+          "--from-literal=JWT_SECRET=%JWT_SECRET%"
+          --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Buat atau perbarui ConfigMap init.sql
+        run: >-
+          kubectl create configmap mysql-init -n %NAMESPACE%
+          --from-file=init.sql=db/init.sql
+          --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Siapkan manifest dengan image versi commit ini
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force deploy-out | Out-Null
+          Get-ChildItem k8s\*.yaml | ForEach-Object {
+            $isi = Get-Content $_.FullName -Raw
+            $isi = $isi -replace 'izinkompe:backend(\r?\n)', "izinkompe:backend-$env:SHA`$1"
+            $isi = $isi -replace 'izinkompe:frontend(\r?\n)', "izinkompe:frontend-$env:SHA`$1"
+            [System.IO.File]::WriteAllText((Join-Path $PWD "deploy-out\$($_.Name)"), $isi)
+          }
+          Select-String -Path deploy-out\*.yaml -Pattern 'image:'
+
+      - name: Terapkan manifest (rolling update)
+        id: apply
+        run: kubectl apply -f deploy-out/
+
+      - name: Catat penyebab perubahan di riwayat rollout
+        run: kubectl annotate deployment backend frontend -n %NAMESPACE% "kubernetes.io/change-cause=CI/CD run ${{ github.run_number }} commit %SHA%" --overwrite
+
+      - name: Tunggu rollout backend selesai
+        run: kubectl rollout status deployment/backend -n %NAMESPACE% --timeout=300s
+
+      - name: Tunggu rollout frontend selesai
+        run: kubectl rollout status deployment/frontend -n %NAMESPACE% --timeout=300s
+
+      - name: Terapkan ServiceMonitor, alert, dan dashboard (bila monitoring terpasang)
+        run: |
+          kubectl get crd servicemonitors.monitoring.coreos.com >nul 2>&1
+          if %errorlevel%==0 (kubectl apply -f k8s/monitoring/) else (echo Monitoring belum terpasang, langkah ini dilewati)
+
+      - name: Tampilkan status deployment, HPA, dan pod
+        run: kubectl get deploy,hpa,pdb,pods -n %NAMESPACE% -o wide
+
+      - name: Smoke test aplikasi di Kubernetes
+        run: '"%ProgramFiles%\Git\bin\bash.exe" scripts/smoke-test.sh http://localhost:8080'
+
+      - name: Rollback otomatis bila gagal
+        if: failure() && steps.apply.outcome == 'success'
+        run: |
+          echo Deploy gagal, kembali ke versi sebelumnya...
+          kubectl rollout undo deployment/backend -n %NAMESPACE%
+          kubectl rollout undo deployment/frontend -n %NAMESPACE%
+          kubectl rollout status deployment/backend -n %NAMESPACE% --timeout=300s
+
+      - name: Tampilkan detail pod jika gagal
+        if: failure()
+        run: |
+          kubectl get pods -n %NAMESPACE% -o wide
+          kubectl describe deployment backend -n %NAMESPACE%
+          kubectl logs deployment/backend -n %NAMESPACE% --tail=50
+
+      - name: Riwayat rollout
+        if: always()
+        run: kubectl rollout history deployment/backend -n %NAMESPACE%

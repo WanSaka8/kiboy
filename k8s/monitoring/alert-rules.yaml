@@ -1,0 +1,56 @@
+# Aturan alert: tampil di Prometheus (menu Alerts) dan dikirim ke Alertmanager
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: keluhkesah-alerts
+  namespace: keluhkesah
+  labels:
+    app.kubernetes.io/part-of: keluhkesah
+    release: monitoring
+spec:
+  groups:
+    - name: keluhkesah.rules
+      rules:
+        - alert: KeluhKesahBackendTidakAdaPod
+          expr: kube_deployment_status_replicas_available{namespace="keluhkesah", deployment="backend"} < 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Tidak ada pod backend yang siap melayani"
+            description: "Deployment backend di namespace keluhkesah tidak punya replika available selama 1 menit."
+        - alert: KeluhKesahDatabaseMati
+          expr: kube_statefulset_status_replicas_ready{namespace="keluhkesah", statefulset="mysql"} < 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "MySQL tidak siap"
+            description: "StatefulSet mysql tidak punya replika ready selama 1 menit."
+        - alert: KeluhKesahErrorTinggi
+          expr: |
+            sum(rate(http_requests_total{namespace="keluhkesah", status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="keluhkesah"}[5m])), 1e-9) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Lebih dari 5% request backend gagal (5xx)"
+            description: "Rasio error 5xx backend {{ $value | humanizePercentage }} selama 5 menit."
+        - alert: KeluhKesahHPAMaksimum
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="keluhkesah"}
+              >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="keluhkesah"}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "HPA {{ $labels.horizontalpodautoscaler }} sudah di batas maksimum"
+            description: "Jumlah pod sudah maksimum selama 5 menit; pertimbangkan menaikkan maxReplicas."
+        - alert: KeluhKesahPodSeringRestart
+          expr: increase(kube_pod_container_status_restarts_total{namespace="keluhkesah"}[10m]) > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} restart lebih dari 3 kali dalam 10 menit"
+            description: "Periksa log pod dengan kubectl logs."

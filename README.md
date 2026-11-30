@@ -1,5 +1,6 @@
 # 💭 Keluh Kesah — Aplikasi Web Multi-Container 
 
+[![CI/CD Kubernetes](https://github.com/WanSaka8/kiboy/actions/workflows/k8s-cicd.yml/badge.svg)](https://github.com/WanSaka8/kiboy/actions/workflows/k8s-cicd.yml)
 [![CI/CD Keluh Kesah](https://github.com/WanSaka8/kiboy/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/WanSaka8/kiboy/actions/workflows/ci-cd.yml)
 
 Tugas Kelompok-1 MID DevOps: aplikasi web dengan fitur CRUD dan database yang berjalan penuh di dalam container.
@@ -110,7 +111,9 @@ docker compose build --no-cache     # build ulang image dari nol
 
 ```
 kiboy/
-├── .github/workflows/ci-cd.yml   # pipeline CI/CD (GitHub Actions)
+├── .github/workflows/k8s-cicd.yml # pipeline CI/CD ke Kubernetes (UAS)
+├── .github/workflows/ci-cd.yml   # pipeline CI/CD Docker Compose (arsip UTS)
+├── k8s/                         # manifest Kubernetes, HPA, monitoring (UAS)
 ├── scripts/smoke-test.sh        # uji otomatis setelah container jalan
 ├── docker-compose.yml
 ├── .env.example
@@ -197,6 +200,41 @@ Smoke test bisa dijalankan manual setelah `docker compose up -d`:
 ```bash
 bash scripts/smoke-test.sh http://localhost:8080
 ```
+
+## UAS: Deployment ke Kubernetes
+
+Aplikasi yang sama dijalankan di Kubernetes (Docker Desktop) dengan replikasi, Horizontal Pod Autoscaler, CI/CD, dan monitoring Prometheus + Grafana.
+
+| Komponen | Objek Kubernetes | File |
+|----------|------------------|------|
+| Namespace | `keluhkesah` | `k8s/00-namespace.yaml` |
+| MySQL 8.4 | StatefulSet + PVC 2Gi + Service `db` | `k8s/10-mysql.yaml` |
+| Backend | Deployment (2-6 pod) + Service `backend` | `k8s/20-backend.yaml` |
+| Frontend | Deployment (2-4 pod) + Service LoadBalancer `:8080` | `k8s/30-frontend.yaml` |
+| Autoscaling | HorizontalPodAutoscaler backend & frontend | `k8s/40-hpa.yaml` |
+| Ketersediaan | PodDisruptionBudget | `k8s/50-pdb.yaml` |
+| Uji beban | Deployment load-generator | `k8s/load-test/load-generator.yaml` |
+| Monitoring | kube-prometheus-stack, ServiceMonitor, alert, dashboard | `k8s/monitoring/` |
+| CI/CD | GitHub Actions: build, test, validasi, push, deploy, rollback | `.github/workflows/k8s-cicd.yml` |
+
+Menjalankan manual (PowerShell, dari folder repo, Kubernetes Docker Desktop aktif):
+
+```powershell
+kubectl apply -f k8s/00-namespace.yaml
+kubectl create secret generic keluhkesah-secret -n keluhkesah --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
+kubectl create configmap mysql-init -n keluhkesah --from-file=init.sql=db/init.sql --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/
+kubectl get pods -n keluhkesah -w
+```
+
+| Alamat | Isi |
+|--------|-----|
+| http://localhost:8080 | Aplikasi Keluh Kesah |
+| http://localhost:3000 | Grafana (admin / koboy-uas), dashboard "Keluh Kesah - Kubernetes" |
+| http://localhost:9090 | Prometheus |
+| http://localhost:9093 | Alertmanager |
+
+Workflow UTS (`ci-cd.yml`, Docker Compose) diarsipkan dan tidak lagi dipicu push ke `main`.
 
 ## Sumber referensi
 

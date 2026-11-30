@@ -1,0 +1,61 @@
+# Horizontal Pod Autoscaler: jumlah pod mengikuti beban CPU
+# Rumus: replika_baru = ceil(replika_sekarang x pemakaian_CPU / target)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: backend
+  namespace: keluhkesah
+  labels:
+    app.kubernetes.io/part-of: keluhkesah
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: backend
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50     # 50% dari request 100m = 50m per pod
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2                   # tambah maksimal 2 pod...
+          periodSeconds: 30          # ...setiap 30 detik
+    scaleDown:
+      stabilizationWindowSeconds: 60 # tunggu 60 detik beban rendah sebelum mengurangi pod
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: frontend
+  namespace: keluhkesah
+  labels:
+    app.kubernetes.io/part-of: keluhkesah
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: frontend
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60

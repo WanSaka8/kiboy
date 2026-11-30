@@ -1,0 +1,59 @@
+# Nilai Helm untuk chart prometheus-community/kube-prometheus-stack
+# Dipasang dengan:
+#   helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f k8s/monitoring/helm/values.yaml
+
+# Komponen control plane Docker Desktop tidak bisa di-scrape dari dalam cluster,
+# jadi dimatikan agar tidak muncul target merah di Prometheus.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+# node-exporter di Docker Desktop gagal bila memasang root filesystem host
+prometheus-node-exporter:
+  hostRootFsMount:
+    enabled: false
+
+prometheus:
+  service:
+    type: LoadBalancer        # http://localhost:9090
+    port: 9090
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 3d
+    # Ambil SEMUA ServiceMonitor dan PrometheusRule di cluster, termasuk milik namespace keluhkesah
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 1Gi }
+
+alertmanager:
+  enabled: true
+  service:
+    type: LoadBalancer        # http://localhost:9093
+    port: 9093
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+
+grafana:
+  adminUser: admin
+  adminPassword: koboy-uas    # ganti sesuai keinginan kelompok
+  defaultDashboardsTimezone: Asia/Jakarta
+  service:
+    type: LoadBalancer        # http://localhost:3000
+    port: 3000
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard   # ConfigMap berlabel ini otomatis jadi dashboard
+      labelValue: "1"
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
