@@ -208,7 +208,7 @@ data:
           "id": 6,
           "type": "stat",
           "title": "Rasio error 5xx",
-          "description": "",
+          "description": "Bila belum ada satu pun request 5xx, or vector(0) membuat panel menampilkan 0%, bukan No data",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -225,7 +225,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(rate(http_requests_total{namespace=\"keluhkesah\",status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_requests_total{namespace=\"keluhkesah\"}[5m])), 1e-9)",
+              "expr": "(sum(rate(http_requests_total{namespace=\"keluhkesah\",status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(http_requests_total{namespace=\"keluhkesah\"}[5m])), 1e-9)",
               "legendFormat": "",
               "refId": "A"
             }
